@@ -1,0 +1,47 @@
+
+name: Build VCP APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK
+        run: sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Extract project
+        run: |
+          unzip -q VCP-Android-Native-0.2.0-ROOT.zip -d vcp-source
+
+      - name: Build APK
+        run: |
+          chmod +x vcp-source/android/gradlew
+          cd vcp-source/android
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Save APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VCP-APK
+          path: vcp-source/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
