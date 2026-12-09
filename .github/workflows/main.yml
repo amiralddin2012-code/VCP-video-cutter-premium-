@@ -37,6 +37,31 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           chmod +x "$PROJECT_DIR/gradlew"
 
+      - name: Fix Java compilation
+        run: |
+          FILE="$PROJECT_DIR/app/src/main/java/com/vcp/videocutterpremium/MainActivity.java"
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("extracted/android/app/src/main/java/com/vcp/videocutterpremium/MainActivity.java")
+          s = p.read_text(encoding="utf-8")
+
+          old = 'root.addView(text("أدوات التحرير",19,Color.WHITE,true)).setPadding(0,dp(20),0,dp(10));'
+
+          new = (
+              'android.widget.TextView toolsTitle = text("أدوات التحرير",19,Color.WHITE,true);\n'
+              '        toolsTitle.setPadding(0,dp(20),0,dp(10));\n'
+              '        root.addView(toolsTitle);'
+          )
+
+          if old not in s:
+              raise SystemExit("ERROR: Original Java line was not found. No changes made.")
+
+          p.write_text(s.replace(old, new, 1), encoding="utf-8")
+          print("Java compilation fix applied successfully.")
+          PY
+
       - name: Build APK
         run: |
           cd "$PROJECT_DIR"
