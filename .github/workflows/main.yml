@@ -1,0 +1,46 @@
+
+name: Build VCP Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'VCP-Android-Native-0.2.0-ROOT-2.zip'
+      - '.github/workflows/main.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get project
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Extract Android project
+        run: |
+          unzip -q VCP-Android-Native-0.2.0-ROOT-2.zip -d extracted
+          PROJECT_DIR="$(dirname "$(find extracted -name settings.gradle -print -quit)")"
+          if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/gradlew" ]; then
+            echo "Android project structure not found"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          chmod +x "$PROJECT_DIR/gradlew"
+
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR"
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VCP-Video-Cutter-Premium-APK
+          path: extracted/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
