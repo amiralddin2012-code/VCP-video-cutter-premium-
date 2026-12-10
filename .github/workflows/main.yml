@@ -1,5 +1,7 @@
 
-name: Build VCP Android APK
+name: VCP - Video Cutter Premium
+
+run-name: "VCP | Video Cutter Premium - Diagnostic APK"
 
 on:
   workflow_dispatch:
@@ -8,8 +10,12 @@ on:
       - 'VCP-Android-Native-0.2.0-ROOT-2.zip'
       - '.github/workflows/main.yml'
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build VCP Diagnostic APK
     runs-on: ubuntu-latest
 
     steps:
@@ -19,8 +25,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Download and extract project
+      - name: Download and extract VCP project
+        shell: bash
         run: |
+          set -e
+
           curl -L --fail --retry 3 \
             "https://raw.githubusercontent.com/amiralddin2012-code/VCP-video-cutter-premium-/main/VCP-Android-Native-0.2.0-ROOT-2.zip" \
             -o project.zip
@@ -30,46 +39,127 @@ jobs:
           PROJECT_DIR="$(dirname "$(find extracted -name settings.gradle -print -quit)")"
 
           if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/gradlew" ]; then
-            echo "Android project structure not found"
+            echo "ERROR: Android project structure not found."
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           chmod +x "$PROJECT_DIR/gradlew"
 
-      - name: Fix Java compilation
-        run: |
-          FILE="$PROJECT_DIR/app/src/main/java/com/vcp/videocutterpremium/MainActivity.java"
+          echo "VCP project found: $PROJECT_DIR"
 
+      - name: Fix compilation and add diagnostic error reporting
+        shell: bash
+        run: |
           python3 - <<'PY'
+          import os
           from pathlib import Path
 
-          p = Path("extracted/android/app/src/main/java/com/vcp/videocutterpremium/MainActivity.java")
-          s = p.read_text(encoding="utf-8")
+          project = Path(os.environ["PROJECT_DIR"])
+          source = project / "app/src/main/java/com/vcp/videocutterpremium/MainActivity.java"
+          gradle = project / "app/build.gradle"
 
-          old = 'root.addView(text("أدوات التحرير",19,Color.WHITE,true)).setPadding(0,dp(20),0,dp(10));'
+          if not source.exists():
+              raise SystemExit("ERROR: MainActivity.java not found.")
 
-          new = (
+          s = source.read_text(encoding="utf-8")
+
+          # Fix the previously identified Java compilation problem.
+          old_line = 'root.addView(text("أدوات التحرير",19,Color.WHITE,true)).setPadding(0,dp(20),0,dp(10));'
+
+          new_line = (
               'android.widget.TextView toolsTitle = text("أدوات التحرير",19,Color.WHITE,true);\n'
               '        toolsTitle.setPadding(0,dp(20),0,dp(10));\n'
               '        root.addView(toolsTitle);'
           )
 
-          if old not in s:
-              raise SystemExit("ERROR: Original Java line was not found. No changes made.")
+          if old_line in s:
+              s = s.replace(old_line, new_line, 1)
+              print("Compilation fix applied.")
+          else:
+              print("Compilation fix already applied or source differs.")
 
-          p.write_text(s.replace(old, new, 1), encoding="utf-8")
-          print("Java compilation fix applied successfully.")
+          # Add diagnostic imports.
+          if "import android.util.Log;" not in s:
+              s = s.replace(
+                  "import android.view.ViewGroup;",
+                  "import android.view.ViewGroup;\nimport android.util.Log;"
+              )
+
+          if "import java.io.PrintWriter;" not in s:
+              s = s.replace(
+                  "import java.io.OutputStream;",
+                  "import java.io.OutputStream;\nimport java.io.PrintWriter;\nimport java.io.StringWriter;"
+              )
+
+          # Catch Java exceptions and Errors during processing.
+          old_catch = '''            } catch(Exception ex) {
+                main.post(() -> { running=false; progress.setVisibility(View.GONE); status.setText("خطأ: "+ex.getMessage()); runButton.setEnabled(true); runButton.setText("العودة للرئيسية"); runButton.setOnClickListener(v->buildHome()); });
+            }
+        });
+    }'''
+
+          new_catch = '''            } catch(Throwable ex) {
+                StringWriter sw = new StringWriter();
+                ex.printStackTrace(new PrintWriter(sw));
+
+                String details = "تعذر تنفيذ العملية.\\\\n"
+                    + "نوع الخطأ: " + ex.getClass().getName() + "\\\\n"
+                    + "الرسالة: " + String.valueOf(ex.getMessage()) + "\\\\n\\\\n"
+                    + "تفاصيل التشخيص:\\\\n" + sw.toString();
+
+                Log.e("VCP-DIAG", details, ex);
+
+                main.post(() -> {
+                    running = false;
+                    if (progress != null) progress.setVisibility(View.GONE);
+                    if (status != null) {
+                        status.setText(details);
+                        status.setTextSize(11);
+                        status.setTextIsSelectable(true);
+                    }
+                    if (runButton != null) {
+                        runButton.setEnabled(true);
+                        runButton.setText("العودة للرئيسية");
+                        runButton.setOnClickListener(v -> buildHome());
+                    }
+                });
+            }
+        });
+    }'''
+
+          if old_catch in s:
+              s = s.replace(old_catch, new_catch, 1)
+              print("Diagnostic error handling applied.")
+          elif "تعذر تنفيذ العملية." in s:
+              print("Diagnostic handling already exists.")
+          else:
+              raise SystemExit("ERROR: Could not safely locate processing error handler.")
+
+          source.write_text(s, encoding="utf-8")
+
+          # Set diagnostic version.
+          if gradle.exists():
+              g = gradle.read_text(encoding="utf-8")
+              g = g.replace("versionCode 2", "versionCode 3", 1)
+              g = g.replace("versionName '0.2.0'", "versionName '0.2.1-diagnostic'", 1)
+              gradle.write_text(g, encoding="utf-8")
+              print("VCP version set to 0.2.1-diagnostic.")
+
+          print("Diagnostic source modifications completed.")
           PY
 
-      - name: Build APK
+      - name: Build VCP APK
+        shell: bash
         run: |
+          set -e
           cd "$PROJECT_DIR"
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon clean assembleDebug
 
-      - name: Upload APK
+      - name: Upload VCP Diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: VCP-Video-Cutter-Premium-APK
+          name: VCP-Video-Cutter-Premium-Diagnostic-0.2.1
           path: extracted/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 14
