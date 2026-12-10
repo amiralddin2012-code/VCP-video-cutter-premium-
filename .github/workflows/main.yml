@@ -1,7 +1,7 @@
 
 name: VCP - Video Cutter Premium
 
-run-name: "VCP | Video Cutter Premium - Diagnostic APK"
+run-name: "VCP | Video Cutter Premium 0.3.0"
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    name: Build VCP Diagnostic APK
+    name: Build VCP 0.3.0 APK
     runs-on: ubuntu-latest
 
     steps:
@@ -25,7 +25,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Download and extract VCP project
+      - name: Download and extract project
         shell: bash
         run: |
           set -e
@@ -39,16 +39,14 @@ jobs:
           PROJECT_DIR="$(dirname "$(find extracted -name settings.gradle -print -quit)")"
 
           if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/gradlew" ]; then
-            echo "ERROR: Android project structure not found"
+            echo "ERROR: Android project not found"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           chmod +x "$PROJECT_DIR/gradlew"
 
-          echo "VCP project found: $PROJECT_DIR"
-
-      - name: Apply VCP diagnostic patch and dependencies
+      - name: Update VCP application
         shell: bash
         run: |
           python3 - <<'PY'
@@ -59,120 +57,284 @@ jobs:
           source = project / "app/src/main/java/com/vcp/videocutterpremium/MainActivity.java"
           gradle = project / "app/build.gradle"
 
-          if not source.exists():
-              raise SystemExit("ERROR: MainActivity.java not found")
-
-          if not gradle.exists():
-              raise SystemExit("ERROR: app/build.gradle not found")
+          if not source.exists() or not gradle.exists():
+              raise SystemExit("ERROR: Required Android files not found")
 
           s = source.read_text(encoding="utf-8")
 
-          old = 'root.addView(text("أدوات التحرير",19,Color.WHITE,true)).setPadding(0,dp(20),0,dp(10));'
+          def replace_once(old, new, label):
+              global s
+              if old not in s:
+                  raise SystemExit("ERROR: Could not find source section: " + label)
+              s = s.replace(old, new, 1)
+              print("Updated: " + label)
 
-          new = (
+          # Fix the existing Java compilation issue.
+          old_title = 'root.addView(text("أدوات التحرير",19,Color.WHITE,true)).setPadding(0,dp(20),0,dp(10));'
+          new_title = (
               'android.widget.TextView toolsTitle = text("أدوات التحرير",19,Color.WHITE,true);\n'
               '        toolsTitle.setPadding(0,dp(20),0,dp(10));\n'
               '        root.addView(toolsTitle);'
           )
 
-          if old in s:
-              s = s.replace(old, new, 1)
+          if old_title in s:
+              s = s.replace(old_title, new_title, 1)
 
+          # Diagnostic and navigation imports.
           if "import android.util.Log;" not in s:
               s = s.replace(
                   "import android.view.ViewGroup;",
                   "import android.view.ViewGroup;\nimport android.util.Log;"
               )
 
+          # Add back-navigation state.
+          if "private Button backButton;" not in s:
+              replace_once(
+                  "    private Button runButton;\n",
+                  "    private Button runButton;\n"
+                  "    private Button backButton;\n"
+                  "    private boolean homeVisible = true;\n",
+                  "navigation fields"
+              )
+
+          # Add new editing tools.
+          old_tools = '''        new Tool("audio", "استخراج الصوت AAC", "حفظ مسار AAC بصيغة M4A دون إعادة ترميز")
+          );'''
+
+          new_tools = '''        new Tool("audio", "استخراج الصوت AAC", "حفظ الصوت بصيغة M4A"),
+              new Tool("compress", "ضغط الفيديو", "تقليل حجم الفيديو مع التحكم بالجودة"),
+              new Tool("snapshot", "لقطات من الفيديو", "استخراج لقطة واحدة أو عدة صور"),
+              new Tool("mp3", "تحويل الفيديو إلى MP3", "استخراج الصوت بصيغة MP3")
+          );'''
+
+          replace_once(old_tools, new_tools, "new tools")
+
+          # Home screen state.
+          replace_once(
+              "    private void buildHome() {\n",
+              "    private void buildHome() {\n"
+              "        homeVisible = true;\n",
+              "home screen state"
+          )
+
+          # Add options for compression and snapshots.
+          replace_once(
+              '''            case "split": labels=new String[]{"نقطة التقسيم بالثواني"}; break;
+              default: labels=new String[]{};''',
+              '''            case "split": labels=new String[]{"نقطة التقسيم بالثواني"}; break;
+              case "compress": labels=new String[]{"جودة الضغط من 2 إلى 31 (الأقل أفضل)"}; break;
+              case "snapshot": labels=new String[]{"أوقات اللقطات بالثواني، افصل بينها بفاصلة"}; break;
+              default: labels=new String[]{};''',
+              "tool option labels"
+          )
+
+          replace_once(
+              '''            case "split": defaults=new String[]{"5"}; break;
+              default: defaults=new String[]{};''',
+              '''            case "split": defaults=new String[]{"5"}; break;
+              case "compress": defaults=new String[]{"5"}; break;
+              case "snapshot": defaults=new String[]{"1,3,5"}; break;
+              default: defaults=new String[]{};''',
+              "tool option defaults"
+          )
+
+          # Allow comma-separated snapshot timestamps.
+          replace_once(
+              '''            e.setBackgroundTintList(android.content.res.ColorStateList.valueOf(GOLD)); e.setInputType(labels[n].contains("النسبة")?android.text.InputType.TYPE_CLASS_TEXT:android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);''',
+              '''            e.setBackgroundTintList(android.content.res.ColorStateList.valueOf(GOLD));
+              if ("snapshot".equals(selectedOperation)) {
+                  e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+              } else {
+                  e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+              }''',
+              "snapshot input"
+          )
+
+          replace_once(
+              '''            .setNegativeButton("إلغاء",(d,w)->{})
+              .setPositiveButton("بدء المعالجة",(d,w)->startProcessing(inputs)).show();''',
+              '''            .setNegativeButton("إلغاء",(d,w)->{})
+            .setNeutralButton("الرئيسية",(d,w)->buildHome())
+            .setPositiveButton("بدء المعالجة",(d,w)->startProcessing(inputs)).show();''',
+              "options back button"
+          )
+
+          # Replace processing implementation.
           start = s.index("    private void startProcessing(List<EditText> inputs) {")
           end = s.index("    private String extensionFor(String op)", start)
 
-          method = r'''
+          processing = r'''
               private void startProcessing(List<EditText> inputs) {
                   if (running) return;
+
                   running = true;
                   secondaryOutput = null;
                   showProgressScreen();
 
                   worker.execute(() -> {
-                      String stage = "Preparing video";
-
                       try {
-                          stage = "Creating output file";
+                          if ("snapshot".equals(selectedOperation)) {
+                              processSnapshots(inputs);
+                              return;
+                          }
 
                           File output = new File(
                               getCacheDir(),
                               "vcp_" + System.currentTimeMillis() + extensionFor(selectedOperation)
                           );
 
-                          stage = "Preparing input video";
                           String[] args = buildCommand(inputs, output);
-
-                          stage = "Starting FFmpeg engine";
 
                           Log.i("VCP-DIAG", "Operation: " + selectedOperation);
 
                           FFmpegKit.executeWithArgumentsAsync(args, session -> {
                               main.post(() -> {
-                                  try {
-                                      running = false;
+                                  running = false;
 
-                                      if (ReturnCode.isSuccess(session.getReturnCode())
-                                              && output.exists() && output.length() > 0) {
+                                  if (backButton != null) backButton.setEnabled(true);
 
-                                          Uri saved = saveOutput(output, output.getName());
-                                          Uri savedSecond = null;
+                                  if (ReturnCode.isSuccess(session.getReturnCode())
+                                          && output.exists() && output.length() > 0) {
 
-                                          if (secondaryOutput != null && secondaryOutput.exists()) {
-                                              savedSecond = saveOutput(
-                                                  secondaryOutput,
-                                                  secondaryOutput.getName()
-                                              );
-                                          }
+                                      Uri saved = saveOutput(output, output.getName());
 
-                                          status.setText(saved == null
-                                              ? "Processing finished, but saving failed."
-                                              : "Processing completed successfully. Saved in Movies/VCP.");
-
-                                          runButton.setEnabled(true);
-                                          runButton.setText("Open output");
-
-                                          runButton.setOnClickListener(v -> {
-                                              if (saved != null) {
-                                                  openOutput(saved, "audio".equals(selectedOperation));
-                                              }
-                                          });
-
-                                      } else {
-                                          String detail = session.getFailStackTrace();
-
-                                          status.setText(
-                                              "FFmpeg failed. Return code: "
-                                              + session.getReturnCode()
-                                              + "\n"
-                                              + (detail == null
-                                                  ? "No additional details."
-                                                  : detail)
-                                          );
-
-                                          status.setTextIsSelectable(true);
-                                          runButton.setEnabled(true);
-                                          runButton.setText("Return to Home");
-                                          runButton.setOnClickListener(v -> buildHome());
+                                      if (secondaryOutput != null && secondaryOutput.exists()) {
+                                          saveOutput(secondaryOutput, secondaryOutput.getName());
                                       }
 
-                                      progress.setVisibility(View.GONE);
+                                      String folder = "mp3".equals(selectedOperation)
+                                          || "audio".equals(selectedOperation)
+                                          ? "Music/VCP/Output"
+                                          : "Movies/VCP/Output";
 
-                                  } catch (Throwable error) {
-                                      showDiagnosticError("Processing result", error);
+                                      status.setText(saved == null
+                                          ? "اكتملت المعالجة، لكن تعذر حفظ الملف."
+                                          : "اكتملت العملية بنجاح.\nمجلد النتائج: " + folder);
+
+                                      runButton.setEnabled(true);
+                                      runButton.setText("فتح الملف الناتج");
+
+                                      runButton.setOnClickListener(v -> {
+                                          if (saved != null) {
+                                              openOutput(
+                                                  saved,
+                                                  "audio".equals(selectedOperation)
+                                                      || "mp3".equals(selectedOperation)
+                                              );
+                                          }
+                                      });
+
+                                  } else {
+                                      String detail = session.getFailStackTrace();
+
+                                      status.setText(
+                                          "فشلت العملية.\nرمز الخروج: "
+                                          + session.getReturnCode()
+                                          + "\n"
+                                          + (detail == null ? "" : detail)
+                                      );
+
+                                      status.setTextIsSelectable(true);
+                                      runButton.setEnabled(true);
+                                      runButton.setText("العودة للرئيسية");
+                                      runButton.setOnClickListener(v -> buildHome());
                                   }
+
+                                  progress.setVisibility(View.GONE);
                               });
                           });
 
                       } catch (Throwable error) {
-                          showDiagnosticError(stage, error);
+                          showDiagnosticError("Processing", error);
                       }
                   });
+              }
+
+              private void processSnapshots(List<EditText> inputs) {
+                  try {
+                      if (selectedVideo == null) {
+                          throw new Exception("لم يتم اختيار فيديو.");
+                      }
+
+                      File input = copyUri(
+                          selectedVideo,
+                          "vcp_snapshot_input_" + System.currentTimeMillis() + ".mp4"
+                      );
+
+                      String raw = val(inputs, 0, "1");
+                      String[] times = raw.split(",");
+                      int count = 0;
+
+                      for (String item : times) {
+                          String time = item.trim();
+
+                          if (time.isEmpty()) continue;
+
+                          double seconds = Double.parseDouble(time);
+
+                          if (seconds < 0) {
+                              throw new Exception("وقت اللقطة لا يمكن أن يكون سالباً.");
+                          }
+
+                          File image = new File(
+                              getCacheDir(),
+                              "vcp_snapshot_" + System.currentTimeMillis()
+                                  + "_" + count + ".jpg"
+                          );
+
+                          String[] args = {
+                              "-y",
+                              "-ss", String.valueOf(seconds),
+                              "-i", input.getAbsolutePath(),
+                              "-frames:v", "1",
+                              "-q:v", "2",
+                              "-update", "1",
+                              image.getAbsolutePath()
+                          };
+
+                          FFmpegSession session = FFmpegKit.executeWithArguments(args);
+
+                          if (!ReturnCode.isSuccess(session.getReturnCode())
+                                  || !image.exists() || image.length() == 0) {
+                              throw new Exception(
+                                  "تعذر استخراج اللقطة عند الثانية " + time
+                                  + "\n" + session.getFailStackTrace()
+                              );
+                          }
+
+                          Uri saved = saveOutput(image, image.getName());
+
+                          if (saved == null) {
+                              throw new Exception("تعذر حفظ إحدى الصور.");
+                          }
+
+                          count++;
+                      }
+
+                      if (count == 0) {
+                          throw new Exception("أدخل وقت لقطة واحداً على الأقل.");
+                      }
+
+                      final int total = count;
+
+                      main.post(() -> {
+                          running = false;
+                          if (backButton != null) backButton.setEnabled(true);
+                          progress.setVisibility(View.GONE);
+
+                          status.setText(
+                              "تم استخراج " + total
+                              + " لقطة بنجاح.\nPictures/VCP/Output"
+                          );
+
+                          runButton.setEnabled(true);
+                          runButton.setText("العودة للرئيسية");
+                          runButton.setOnClickListener(v -> buildHome());
+                      });
+
+                  } catch (Throwable error) {
+                      showDiagnosticError("Extracting video snapshots", error);
+                  }
               }
 
               private void showDiagnosticError(String stage, Throwable error) {
@@ -188,9 +350,8 @@ jobs:
                   main.post(() -> {
                       running = false;
 
-                      if (progress != null) {
-                          progress.setVisibility(View.GONE);
-                      }
+                      if (progress != null) progress.setVisibility(View.GONE);
+                      if (backButton != null) backButton.setEnabled(true);
 
                       if (status != null) {
                           status.setText(details);
@@ -200,7 +361,7 @@ jobs:
 
                       if (runButton != null) {
                           runButton.setEnabled(true);
-                          runButton.setText("Return to Home");
+                          runButton.setText("العودة للرئيسية");
                           runButton.setOnClickListener(v -> buildHome());
                       }
                   });
@@ -208,35 +369,169 @@ jobs:
 
           '''
 
-          s = s[:start] + method + s[end:]
-          source.write_text(s, encoding="utf-8")
+          s = s[:start] + processing + s[end:]
 
-          g = gradle.read_text(encoding="utf-8")
-
-          dependency = "implementation 'com.arthenica:smart-exception-java:0.2.1'"
-
-          if dependency not in g:
-              if "dependencies {" not in g:
-                  raise SystemExit("ERROR: Gradle dependencies block not found")
-
-              g = g.replace(
-                  "dependencies {",
-                  "dependencies {\n    " + dependency,
-                  1
-              )
-
-          g = g.replace("versionCode 2", "versionCode 3", 1)
-          g = g.replace(
-              "versionName '0.2.0'",
-              "versionName '0.2.1-diagnostic'",
-              1
+          # Output extensions.
+          replace_once(
+              '''    private String extensionFor(String op) { return "audio".equals(op)?".m4a":".mp4"; }''',
+              '''    private String extensionFor(String op) {
+              if ("audio".equals(op)) return ".m4a";
+              if ("mp3".equals(op)) return ".mp3";
+              if ("snapshot".equals(op)) return ".jpg";
+              return ".mp4";
+          }''',
+              "output extensions"
           )
 
+          # Add compression and MP3 FFmpeg commands.
+          replace_once(
+              '''            case "audio": a.addAll(Arrays.asList("-i",p,"-vn","-c:a","copy","-movflags","+faststart",o)); break;
+              default: throw new Exception("هذه الأداة لم تجهز بعد.");''',
+              '''            case "audio":
+                a.addAll(Arrays.asList("-i",p,"-vn","-c:a","copy","-movflags","+faststart",o));
+                break;
+
+            case "mp3":
+                a.addAll(Arrays.asList(
+                    "-i",p,
+                    "-vn",
+                    "-c:a","libmp3lame",
+                    "-b:a","192k",
+                    o
+                ));
+                break;
+
+            case "compress": {
+                int quality = (int) number(val(es,0,"5"),5);
+                if (quality < 2 || quality > 31) {
+                    throw new Exception("اختر جودة من 2 إلى 31.");
+                }
+
+                a.addAll(Arrays.asList(
+                    "-i",p,
+                    "-c:v","mpeg4",
+                    "-q:v",String.valueOf(quality),
+                    "-c:a","aac",
+                    "-b:a","128k",
+                    "-movflags","+faststart",
+                    o
+                ));
+                break;
+            }
+
+            default: throw new Exception("هذه الأداة لم تجهز بعد.");''',
+              "compression and MP3 commands"
+          )
+
+          # Save files into organized output folders.
+          old_save = '''                ContentValues values=new ContentValues(); values.put(MediaStore.MediaColumns.DISPLAY_NAME,displayName);
+                values.put(MediaStore.MediaColumns.MIME_TYPE,mimeFor(displayName));
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH,".m4a".equalsIgnoreCase(extensionOf(displayName))?"Music/VCP":"Movies/VCP"); values.put(MediaStore.MediaColumns.IS_PENDING,1);
+                Uri collection=(".m4a".equalsIgnoreCase(extensionOf(displayName))||".mp3".equalsIgnoreCase(extensionOf(displayName)))?MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY):MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);'''
+
+          new_save = '''                String ext = extensionOf(displayName).toLowerCase(Locale.ROOT);
+                boolean imageFile = ".jpg".equals(ext) || ".jpeg".equals(ext);
+                boolean audioFile = ".m4a".equals(ext) || ".mp3".equals(ext);
+
+                ContentValues values=new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME,displayName);
+                values.put(MediaStore.MediaColumns.MIME_TYPE,mimeFor(displayName));
+
+                String outputFolder = imageFile
+                    ? "Pictures/VCP/Output"
+                    : audioFile
+                        ? "Music/VCP/Output"
+                        : "Movies/VCP/Output";
+
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH,outputFolder);
+                values.put(MediaStore.MediaColumns.IS_PENDING,1);
+
+                Uri collection = imageFile
+                    ? MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    : audioFile
+                        ? MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        : MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);'''
+
+          replace_once(old_save, new_save, "MediaStore output folders")
+
+          replace_once(
+              '''File dir=new File(getExternalFilesDir(Environment.DIRECTORY_MOVIES),"VCP"); if(!dir.exists())dir.mkdirs();''',
+              '''String ext = extensionOf(displayName).toLowerCase(Locale.ROOT);
+                String base = ".jpg".equals(ext) || ".jpeg".equals(ext)
+                    ? Environment.DIRECTORY_PICTURES
+                    : (".mp3".equals(ext) || ".m4a".equals(ext))
+                        ? Environment.DIRECTORY_MUSIC
+                        : Environment.DIRECTORY_MOVIES;
+                File dir=new File(getExternalFilesDir(base),"VCP/Output");
+                if(!dir.exists())dir.mkdirs();''',
+              "legacy output folder"
+          )
+
+          replace_once(
+              '''private String mimeFor(String n){String e=extensionOf(n).toLowerCase(Locale.ROOT);return ".mp3".equals(e)?"audio/mpeg":".m4a".equals(e)?"audio/mp4":"video/mp4";}''',
+              '''private String mimeFor(String n){
+              String e=extensionOf(n).toLowerCase(Locale.ROOT);
+              if(".mp3".equals(e)) return "audio/mpeg";
+              if(".m4a".equals(e)) return "audio/mp4";
+              if(".jpg".equals(e) || ".jpeg".equals(e)) return "image/jpeg";
+              return "video/mp4";
+          }''',
+              "MIME types"
+          )
+
+          # Back button in the processing screen.
+          replace_once(
+              '''    private void showProgressScreen() {
+              LinearLayout root=column(); root.setBackgroundColor(BG); root.setPadding(dp(22),dp(30),dp(22),dp(22));
+              root.addView(text("VCP",30,GOLD,true)); root.addView(text("محرك معالجة الفيديو",20,Color.WHITE,true));''',
+              '''    private void showProgressScreen() {
+              homeVisible = false;
+              LinearLayout root=column(); root.setBackgroundColor(BG); root.setPadding(dp(22),dp(30),dp(22),dp(22));
+              backButton=button("العودة إلى الواجهة الرئيسية",false);
+              backButton.setEnabled(false);
+              backButton.setOnClickListener(v -> {
+                  if (!running) buildHome();
+              });
+              root.addView(backButton,new LinearLayout.LayoutParams(-1,-2));
+              root.addView(text("VCP",30,GOLD,true));
+              root.addView(text("محرك معالجة الفيديو",20,Color.WHITE,true));''',
+              "processing screen back button"
+          )
+
+          # Hardware back navigation.
+          if "public void onBackPressed()" not in s:
+              replace_once(
+                  '''    @Override protected void onDestroy(){super.onDestroy();worker.shutdown();}''',
+                  '''    @Override
+          public void onBackPressed() {
+              if (running) {
+                  toast("انتظر حتى تنتهي عملية المعالجة.");
+                  return;
+              }
+
+              if (!homeVisible) {
+                  buildHome();
+                  return;
+              }
+
+              super.onBackPressed();
+          }
+
+          @Override protected void onDestroy(){super.onDestroy();worker.shutdown();}''',
+                  "Android back navigation"
+              )
+
+          source.write_text(s, encoding="utf-8")
+
+          # Update application version.
+          g = gradle.read_text(encoding="utf-8")
+          g = g.replace("versionCode 2", "versionCode 4", 1)
+          g = g.replace("versionCode 3", "versionCode 4", 1)
+          g = g.replace("versionName '0.2.0'", "versionName '0.3.0'", 1)
+          g = g.replace("versionName '0.2.1-diagnostic'", "versionName '0.3.0'", 1)
           gradle.write_text(g, encoding="utf-8")
 
-          print("VCP diagnostic patch applied.")
-          print("Smart Exception dependency added.")
-          print("VCP version set to 0.2.1.")
+          print("VCP 0.3.0 source modifications completed.")
 
           PY
 
@@ -247,10 +542,10 @@ jobs:
           cd "$PROJECT_DIR"
           ./gradlew --no-daemon clean --refresh-dependencies assembleDebug
 
-      - name: Upload VCP Diagnostic APK
+      - name: Upload VCP APK
         uses: actions/upload-artifact@v4
         with:
-          name: VCP-Video-Cutter-Premium-Diagnostic-0.2.1
+          name: VCP-Video-Cutter-Premium-0.3.0
           path: extracted/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
