@@ -25,7 +25,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Download and extract project
+      - name: Download and extract VCP project
         shell: bash
         run: |
           set -e
@@ -46,7 +46,9 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           chmod +x "$PROJECT_DIR/gradlew"
 
-      - name: Apply VCP diagnostic patch
+          echo "VCP project found: $PROJECT_DIR"
+
+      - name: Apply VCP diagnostic patch and dependencies
         shell: bash
         run: |
           python3 - <<'PY'
@@ -57,9 +59,16 @@ jobs:
           source = project / "app/src/main/java/com/vcp/videocutterpremium/MainActivity.java"
           gradle = project / "app/build.gradle"
 
+          if not source.exists():
+              raise SystemExit("ERROR: MainActivity.java not found")
+
+          if not gradle.exists():
+              raise SystemExit("ERROR: app/build.gradle not found")
+
           s = source.read_text(encoding="utf-8")
 
           old = 'root.addView(text("أدوات التحرير",19,Color.WHITE,true)).setPadding(0,dp(20),0,dp(10));'
+
           new = (
               'android.widget.TextView toolsTitle = text("أدوات التحرير",19,Color.WHITE,true);\n'
               '        toolsTitle.setPadding(0,dp(20),0,dp(10));\n'
@@ -87,15 +96,20 @@ jobs:
 
                   worker.execute(() -> {
                       String stage = "Preparing video";
+
                       try {
                           stage = "Creating output file";
-                          File output = new File(getCacheDir(),
-                              "vcp_" + System.currentTimeMillis() + extensionFor(selectedOperation));
+
+                          File output = new File(
+                              getCacheDir(),
+                              "vcp_" + System.currentTimeMillis() + extensionFor(selectedOperation)
+                          );
 
                           stage = "Preparing input video";
                           String[] args = buildCommand(inputs, output);
 
                           stage = "Starting FFmpeg engine";
+
                           Log.i("VCP-DIAG", "Operation: " + selectedOperation);
 
                           FFmpegKit.executeWithArgumentsAsync(args, session -> {
@@ -105,11 +119,15 @@ jobs:
 
                                       if (ReturnCode.isSuccess(session.getReturnCode())
                                               && output.exists() && output.length() > 0) {
+
                                           Uri saved = saveOutput(output, output.getName());
                                           Uri savedSecond = null;
 
                                           if (secondaryOutput != null && secondaryOutput.exists()) {
-                                              savedSecond = saveOutput(secondaryOutput, secondaryOutput.getName());
+                                              savedSecond = saveOutput(
+                                                  secondaryOutput,
+                                                  secondaryOutput.getName()
+                                              );
                                           }
 
                                           status.setText(saved == null
@@ -118,14 +136,25 @@ jobs:
 
                                           runButton.setEnabled(true);
                                           runButton.setText("Open output");
+
                                           runButton.setOnClickListener(v -> {
-                                              if (saved != null) openOutput(saved, "audio".equals(selectedOperation));
+                                              if (saved != null) {
+                                                  openOutput(saved, "audio".equals(selectedOperation));
+                                              }
                                           });
+
                                       } else {
                                           String detail = session.getFailStackTrace();
-                                          status.setText("FFmpeg failed. Return code: "
-                                              + session.getReturnCode() + "\n"
-                                              + (detail == null ? "No additional details." : detail));
+
+                                          status.setText(
+                                              "FFmpeg failed. Return code: "
+                                              + session.getReturnCode()
+                                              + "\n"
+                                              + (detail == null
+                                                  ? "No additional details."
+                                                  : detail)
+                                          );
+
                                           status.setTextIsSelectable(true);
                                           runButton.setEnabled(true);
                                           runButton.setText("Return to Home");
@@ -133,11 +162,13 @@ jobs:
                                       }
 
                                       progress.setVisibility(View.GONE);
+
                                   } catch (Throwable error) {
                                       showDiagnosticError("Processing result", error);
                                   }
                               });
                           });
+
                       } catch (Throwable error) {
                           showDiagnosticError(stage, error);
                       }
@@ -145,7 +176,8 @@ jobs:
               }
 
               private void showDiagnosticError(String stage, Throwable error) {
-                  String details = "VCP PROCESSING ERROR\n"
+                  String details =
+                      "VCP PROCESSING ERROR\n"
                       + "Stage: " + stage + "\n"
                       + "Type: " + error.getClass().getName() + "\n"
                       + "Message: " + String.valueOf(error.getMessage()) + "\n\n"
@@ -155,12 +187,17 @@ jobs:
 
                   main.post(() -> {
                       running = false;
-                      if (progress != null) progress.setVisibility(View.GONE);
+
+                      if (progress != null) {
+                          progress.setVisibility(View.GONE);
+                      }
+
                       if (status != null) {
                           status.setText(details);
                           status.setTextSize(11);
                           status.setTextIsSelectable(true);
                       }
+
                       if (runButton != null) {
                           runButton.setEnabled(true);
                           runButton.setText("Return to Home");
@@ -174,13 +211,32 @@ jobs:
           s = s[:start] + method + s[end:]
           source.write_text(s, encoding="utf-8")
 
-          if gradle.exists():
-              g = gradle.read_text(encoding="utf-8")
-              g = g.replace("versionCode 2", "versionCode 3", 1)
-              g = g.replace("versionName '0.2.0'", "versionName '0.2.1-diagnostic'", 1)
-              gradle.write_text(g, encoding="utf-8")
+          g = gradle.read_text(encoding="utf-8")
+
+          dependency = "implementation 'com.arthenica:smart-exception-java:0.2.1'"
+
+          if dependency not in g:
+              if "dependencies {" not in g:
+                  raise SystemExit("ERROR: Gradle dependencies block not found")
+
+              g = g.replace(
+                  "dependencies {",
+                  "dependencies {\n    " + dependency,
+                  1
+              )
+
+          g = g.replace("versionCode 2", "versionCode 3", 1)
+          g = g.replace(
+              "versionName '0.2.0'",
+              "versionName '0.2.1-diagnostic'",
+              1
+          )
+
+          gradle.write_text(g, encoding="utf-8")
 
           print("VCP diagnostic patch applied.")
+          print("Smart Exception dependency added.")
+          print("VCP version set to 0.2.1.")
 
           PY
 
@@ -189,7 +245,7 @@ jobs:
         run: |
           set -e
           cd "$PROJECT_DIR"
-          ./gradlew --no-daemon clean assembleDebug
+          ./gradlew --no-daemon clean --refresh-dependencies assembleDebug
 
       - name: Upload VCP Diagnostic APK
         uses: actions/upload-artifact@v4
