@@ -3,26 +3,34 @@ name: Build VCP 0.3.0 Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [main]
 
 permissions:
   contents: read
+
+env:
+  VCP_ARCHIVE: VCP-Android-Native-0.3.0.zip
+  REPOSITORY: amiralddin2012-code/VCP-video-cutter-premium-
 
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
-
-      - name: Extract VCP source project
+      - name: Download VCP source archive through GitHub API (no Git checkout)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          test -f VCP-Android-Native-0.3.0.zip
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/vcp-source"
-          unzip -oq VCP-Android-Native-0.3.0.zip -d "$RUNNER_TEMP/vcp-source"
+          curl --fail --location --silent --show-error \
+            -H "Accept: application/vnd.github.raw" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${REPOSITORY}/contents/${VCP_ARCHIVE}?ref=main" \
+            --output "$RUNNER_TEMP/${VCP_ARCHIVE}"
+          unzip -t "$RUNNER_TEMP/${VCP_ARCHIVE}"
+          unzip -q "$RUNNER_TEMP/${VCP_ARCHIVE}" -d "$RUNNER_TEMP/vcp-source"
+          test -f "$RUNNER_TEMP/vcp-source/android/gradlew"
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -34,12 +42,12 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install Android SDK packages
-        run: sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Build native debug APK
+        working-directory: ${{ runner.temp }}/vcp-source/android
         run: |
-          chmod +x "$RUNNER_TEMP/vcp-source/android/gradlew"
-          cd "$RUNNER_TEMP/vcp-source/android"
+          chmod +x ./gradlew
           ./gradlew --no-daemon --stacktrace assembleDebug
 
       - name: Upload APK artifact
