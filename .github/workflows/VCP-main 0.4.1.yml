@@ -1,4 +1,4 @@
-name: Build VCP 0.3.0 Android APK
+name: Build VCP 0.4.1 Android APK
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  VCP_ARCHIVE: VCP-Android-Native-0.3.0.zip
+  VCP_ARCHIVE: VCP-Android-Native-0.4.1.zip
   REPOSITORY: amiralddin2012-code/VCP-video-cutter-premium-
 
 jobs:
@@ -38,12 +38,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK (without deprecated tools package)
+      - name: Set up Android SDK without deprecated tools package
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
 
-      - name: Install required Android SDK packages
+      - name: Install Android SDK packages
         run: |
           set -euo pipefail
           sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
@@ -57,7 +57,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VCP-0.3.0-debug-APK
+          name: VCP-0.4.1-debug-APK
           path: ${{ runner.temp }}/vcp-source/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
