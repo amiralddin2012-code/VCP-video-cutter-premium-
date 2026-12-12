@@ -9,14 +9,14 @@ permissions:
   contents: read
 
 env:
-  VCP_ARCHIVE: VCP-Android-Native-0.4.3.zip
+  VCP_ARCHIVE: VCP-Android-Native-0.4.3%281%29.zip
   REPOSITORY: amiralddin2012-code/VCP-video-cutter-premium-
 
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
     steps:
-      - name: Download VCP source archive through GitHub API (no Git checkout)
+      - name: Download VCP source archive through GitHub API (matched repository filename)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
