@@ -8,9 +8,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: vcp-android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - name: Download VCP 0.5.5 source archive
         env:
@@ -21,6 +26,7 @@ jobs:
           ARCHIVE="VCP-Android-Native-0.5.5.zip"
           mkdir -p "$RUNNER_TEMP/vcp-source"
           curl --fail --location --silent --show-error \
+            --retry 5 --retry-all-errors --retry-delay 3 \
             --output "$RUNNER_TEMP/${ARCHIVE}" \
             --header "Accept: application/vnd.github.raw" \
             --header "Authorization: Bearer ${GH_TOKEN}" \
@@ -45,12 +51,48 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Build native debug APK
+      - name: Configure Gradle dependency cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Put Maven Central mirror first
+        run: |
+          set -euo pipefail
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cat > "$GRADLE_USER_HOME/init.d/vcp-maven-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+              def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+              settings.pluginManagement.repositories.maven {
+                  name = "VcpGoogleMavenCentralMirror"
+                  url = uri(mirrorUrl)
+              }
+              settings.dependencyResolutionManagement.repositories.maven {
+                  name = "VcpGoogleMavenCentralMirror"
+                  url = uri(mirrorUrl)
+              }
+          }
+          GRADLE
+
+      - name: Build native debug APK (retry transient repository errors)
         working-directory: ${{ runner.temp }}/vcp-source/android
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          attempt=1
+          max_attempts=4
+          while true; do
+            echo "Gradle build attempt ${attempt}/${max_attempts}"
+            if ./gradlew --no-daemon --stacktrace --max-workers=2 assembleDebug; then
+              break
+            fi
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Gradle build failed after ${max_attempts} attempts."
+              exit 1
+            fi
+            wait_seconds=$((attempt * 30))
+            echo "Build failed; waiting ${wait_seconds}s before retry."
+            sleep "$wait_seconds"
+            attempt=$((attempt + 1))
+          done
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
