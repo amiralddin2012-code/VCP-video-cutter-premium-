@@ -1,0 +1,65 @@
+name: VCP Android Build Preflight
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'vcp-android/**'
+      - '.github/workflows/vcp-android-build-preflight.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vcp-android-build
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download repository archive (avoid Git SHA-256 checkout incompatibility)
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/vcp-source"
+          curl --fail --location --silent --show-error \
+            "https://api.github.com/repos/amiralddin2012-code/VCP-video-cutter-premium-/zipball/main" \
+            --output "${RUNNER_TEMP}/vcp-source.zip"
+          unzip -t "${RUNNER_TEMP}/vcp-source.zip"
+          unzip -q "${RUNNER_TEMP}/vcp-source.zip" -d "${RUNNER_TEMP}/vcp-source"
+          ROOT="$(find "${RUNNER_TEMP}/vcp-source" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          test -f "$ROOT/vcp-android/settings.gradle.kts"
+          echo "VCP_ROOT=$ROOT" >> "$GITHUB_ENV"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.14.3
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Build current Android project baseline
+        working-directory: ${{ env.VCP_ROOT }}/vcp-android
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VCP-0.5.8-ui-baseline-debug
+          path: ${{ env.VCP_ROOT }}/vcp-android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
