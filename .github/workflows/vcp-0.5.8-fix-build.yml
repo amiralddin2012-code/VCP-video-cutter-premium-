@@ -89,7 +89,7 @@ jobs:
                           fos.write(body.toString().getBytes("UTF-8")); fos.flush();
                       }
                       execute(new String[]{"-y","-f","concat","-safe","0","-i",list.getAbsolutePath(),
-                          "-c","copy","-movflags","+faststart",out.getAbsolutePath()});
+                          "-c:v","mpeg4","-q:v","3","-threads","1","-c:a","aac","-b:a","160k","-movflags","+faststart",out.getAbsolutePath()});
                       if(!out.isFile()||out.length()==0) throw new Exception("ملف الناتج فارغ أو غير صالح.");
                       generatedFiles.add(out);
                   } finally {
@@ -164,7 +164,7 @@ jobs:
               printf "file '%s/%s'\n" "$PWD" "$part" >> list.txt
               i=$((i+1))
             done
-            ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i list.txt -c copy -movflags +faststart result.mp4
+            ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i list.txt -c:v mpeg4 -q:v 3 -threads 1 -c:a aac -b:a 160k -movflags +faststart result.mp4
             test -s result.mp4
             ffmpeg -hide_banner -v error -i result.mp4 -f null -
             ffprobe -v error -show_entries format=duration -of csv=p=0 result.mp4
