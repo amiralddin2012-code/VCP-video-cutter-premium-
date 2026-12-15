@@ -24,3 +24,5 @@ jobs:
           grep -nE 'startProcessing|buildCommand|executeWithArguments|Transformer|ExportResult|ExportException|saveOutput|onBackPressed|setContentView|buildHome|showOptions|showEditor|showLibrary|showSettings|showAbout|showProgress' "$FILE"
           echo "=== PROCESSING BODY ==="
           sed -n '650,1200p' "$FILE"
+
+# Re-run source inspection for the reported VCP 0.5.8 crash regressions.
