@@ -1,0 +1,24 @@
+name: VCP inspect exact processing
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vcp-inspect-exact.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPOSITORY="amiralddin2012-code/VCP-video-cutter-premium-"
+          curl -fsSL -H "Accept: application/vnd.github.raw" -H "Authorization: Bearer ${GH_TOKEN}" "https://api.github.com/repos/${REPOSITORY}/contents/VCP-Android-Native-0.5.6.zip?ref=main" -o "$RUNNER_TEMP/src.zip"
+          mkdir "$RUNNER_TEMP/src"; unzip -q "$RUNNER_TEMP/src.zip" -d "$RUNNER_TEMP/src"
+          FILE="$RUNNER_TEMP/src/android/app/src/main/java/com/vcp/videocutterpremium/MainActivity.java"
+          echo "=== 140-340 ==="; nl -ba "$FILE" | sed -n '140,340p'
+          echo "=== 620-650 ==="; nl -ba "$FILE" | sed -n '620,650p'
+          echo "=== 900-1000 ==="; nl -ba "$FILE" | sed -n '900,1000p'
+          echo "=== GRADLE ==="; cat "$RUNNER_TEMP/src/android/app/build.gradle"
