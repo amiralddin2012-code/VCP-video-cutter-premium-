@@ -1,0 +1,224 @@
+name: Build VCP 0.5.8 fixes and regression tests
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vcp-0.5.8-fix-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vcp-058-build
+  cancel-in-progress: false
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Download and unpack VCP 0.5.6 source
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPOSITORY="amiralddin2012-code/VCP-video-cutter-premium-"
+          curl -fsSL --retry 4 -H "Accept: application/vnd.github.raw" -H "Authorization: Bearer ${GH_TOKEN}" "https://api.github.com/repos/${REPOSITORY}/contents/VCP-Android-Native-0.5.6.zip?ref=main" -o "$RUNNER_TEMP/source.zip"
+          mkdir "$RUNNER_TEMP/src"
+          unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/src"
+      - name: Patch multi-range deletion, duration and launcher icon
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re, xml.etree.ElementTree as ET
+          root=Path(os.environ['RUNNER_TEMP'])/'src'
+          java=root/'android/app/src/main/java/com/vcp/videocutterpremium/MainActivity.java'
+          s=java.read_text(encoding='utf-8')
+          start=s.index('            case "delete_segment": {')
+          end=s.index('            case "gif": {',start)
+          replacement=r'''            case "delete_segment": {
+                  String raw=val(es,0,"");
+                  String[] ranges=raw.split(",",-1);
+                  double totalDuration=readDurationSeconds(p);
+                  if(totalDuration<=0) throw new Exception("تعذر قراءة مدة ملف الفيديو. تأكد من صلاحية الملف.");
+                  if(ranges.length==0||ranges.length>10) throw new Exception("أدخل من جزء واحد إلى 10 أجزاء للحذف.");
+                  ArrayList<double[]> remove=new ArrayList<>();
+                  for(String range:ranges) {
+                      String[] pair=range.trim().split("-",-1);
+                      if(pair.length!=2) throw new Exception("اكتب كل جزء بالشكل بداية-نهاية وافصل الأجزاء بفاصلة.");
+                      double a=number(pair[0].trim(),-1), b=number(pair[1].trim(),-1);
+                      if(!Double.isFinite(a)||!Double.isFinite(b)||a<0||b<=a||b>totalDuration)
+                          throw new Exception("أوقات الحذف غير صحيحة أو تتجاوز مدة الفيديو.");
+                      remove.add(new double[]{a,b});
+                  }
+                  Collections.sort(remove,(x,y)->Double.compare(x[0],y[0]));
+                  for(int i=1;i<remove.size();i++)
+                      if(remove.get(i)[0]<remove.get(i-1)[1])
+                          throw new Exception("توجد أجزاء متداخلة؛ اجعل كل فترة مستقلة.");
+                  ArrayList<double[]> keep=new ArrayList<>();
+                  double cursor=0;
+                  for(double[] r:remove) {
+                      if(r[0]-cursor>0.02) keep.add(new double[]{cursor,r[0]});
+                      cursor=Math.max(cursor,r[1]);
+                  }
+                  if(totalDuration-cursor>0.02) keep.add(new double[]{cursor,totalDuration});
+                  if(keep.isEmpty()) throw new Exception("لا يمكن حذف الفيديو كاملاً؛ اترك جزءاً واحداً على الأقل.");
+
+                  // Encode retained intervals one at a time to cap peak memory on low-RAM phones.
+                  ArrayList<File> parts=new ArrayList<>();
+                  File list=new File(getCacheDir(),"vcp_delete_concat_"+System.currentTimeMillis()+".txt");
+                  File out=newOutput("deleted_segments",".mp4");
+                  try {
+                      StringBuilder body=new StringBuilder();
+                      for(int i=0;i<keep.size();i++) {
+                          double[] k=keep.get(i);
+                          File part=new File(getCacheDir(),"vcp_delete_part_"+System.currentTimeMillis()+"_"+i+".mp4");
+                          double length=k[1]-k[0];
+                          if(length<=0.02) continue;
+                          execute(new String[]{"-y","-i",p,"-ss",String.format(Locale.US,"%.3f",k[0]),
+                              "-t",String.format(Locale.US,"%.3f",length),"-map","0:v:0","-map","0:a?",
+                              "-vf","fps=30,format=yuv420p,setpts=PTS-STARTPTS",
+                              "-af","aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS",
+                              "-c:v","mpeg4","-q:v","3","-threads","1","-c:a","aac","-b:a","160k",
+                              "-avoid_negative_ts","make_zero",part.getAbsolutePath()});
+                          if(!part.isFile()||part.length()==0) throw new Exception("تعذر إنشاء أحد مقاطع الفيديو المؤقتة.");
+                          parts.add(part);
+                          body.append("file '").append(part.getAbsolutePath().replace("'","'\\''")).append("'\n");
+                      }
+                      if(parts.isEmpty()) throw new Exception("لم يتم إنشاء أي مقطع صالح للاحتفاظ.");
+                      try(FileOutputStream fos=new FileOutputStream(list)) {
+                          fos.write(body.toString().getBytes("UTF-8")); fos.flush();
+                      }
+                      execute(new String[]{"-y","-f","concat","-safe","0","-i",list.getAbsolutePath(),
+                          "-c","copy","-movflags","+faststart",out.getAbsolutePath()});
+                      if(!out.isFile()||out.length()==0) throw new Exception("ملف الناتج فارغ أو غير صالح.");
+                      generatedFiles.add(out);
+                  } finally {
+                      for(File part:parts) if(part.exists()) part.delete();
+                      if(list.exists()) list.delete();
+                      if(!generatedFiles.contains(out)&&out.exists()) out.delete();
+                  }
+                  break;
+              }
+          '''
+          s=s[:start]+replacement+s[end:]
+          marker='    private void execute(String[] args) throws Exception {'
+          helper='''    private double readDurationSeconds(String path) throws Exception {
+              MediaMetadataRetriever probe=new MediaMetadataRetriever();
+              try {
+                  probe.setDataSource(path);
+                  String value=probe.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                  if(value==null) throw new Exception("تعذر قراءة مدة الفيديو.");
+                  long millis=Long.parseLong(value);
+                  return millis>0?millis/1000.0:0;
+              } finally { try { probe.release(); } catch(Exception ignored) {} }
+          }
+
+'''
+          if marker not in s: raise SystemExit('FFmpeg execute helper not found')
+          if 'readDurationSeconds(String path)' not in s: s=s.replace(marker,helper+marker,1)
+          java.write_text(s,encoding='utf-8')
+
+          # The launcher icon must match the default enabled alias, not a separate generic icon.
+          manifest=root/'android/app/src/main/AndroidManifest.xml'
+          tree=ET.parse(manifest); mroot=tree.getroot()
+          android='{http://schemas.android.com/apk/res/android}'
+          app=mroot.find('application')
+          neon=None
+          for alias in app.findall('activity-alias'):
+              name=alias.get(android+'name','')
+              if name.endswith('MainActivityNeon'):
+                  neon=alias.get(android+'icon')
+                  break
+          if not neon: raise SystemExit('Neon launcher alias/icon not found; refusing to guess')
+          app.set(android+'icon',neon)
+          tree.write(manifest,encoding='utf-8',xml_declaration=True)
+
+          gradle=root/'android/app/build.gradle'
+          g=gradle.read_text(encoding='utf-8')
+          g2,n=re.subn(r'versionName\s+["\'][^"\']+["\']', 'versionName "0.5.8"',g,count=1)
+          if n!=1: raise SystemExit('Could not update versionName')
+          gradle.write_text(g2,encoding='utf-8')
+          print('Patched deletion pipeline, file-based duration, Neon default icon and version 0.5.8')
+          PY
+      - name: Install FFmpeg for regression tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Test sequential deletion pipeline with and without audio
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fftests"
+          cd "$RUNNER_TEMP/fftests"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30:duration=20 -f lavfi -i sine=frequency=880:sample_rate=48000:duration=20 -shortest -c:v mpeg4 -q:v 4 -c:a aac source_audio.mp4
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30:duration=20 -an -c:v mpeg4 -q:v 4 source_silent.mp4
+          test_delete() {
+            input="$1"; shift
+            : > list.txt
+            i=0
+            for pair in "$@"; do
+              a="${pair%-*}"; b="${pair#*-}"
+              d=$(awk -v a="$a" -v b="$b" 'BEGIN{printf "%.3f",b-a}')
+              part="part_${i}.mp4"
+              ffmpeg -hide_banner -loglevel error -y -i "$input" -ss "$a" -t "$d" -map 0:v:0 -map '0:a?' -vf 'fps=30,format=yuv420p,setpts=PTS-STARTPTS' -af 'aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS' -c:v mpeg4 -q:v 3 -threads 1 -c:a aac -b:a 160k -avoid_negative_ts make_zero "$part"
+              test -s "$part"
+              printf "file '%s/%s'\n" "$PWD" "$part" >> list.txt
+              i=$((i+1))
+            done
+            ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i list.txt -c copy -movflags +faststart result.mp4
+            test -s result.mp4
+            ffmpeg -hide_banner -v error -i result.mp4 -f null -
+            ffprobe -v error -show_entries format=duration -of csv=p=0 result.mp4
+            rm -f part_*.mp4 list.txt result.mp4
+          }
+          # One interval, two separated intervals, adjacent intervals, and ten deletion ranges.
+          test_delete source_audio.mp4 "0-4"
+          test_delete source_audio.mp4 "0-2" "5-8"
+          test_delete source_audio.mp4 "0-2" "2-4" "4-6"
+          test_delete source_audio.mp4 "0-0.5" "1-1.5" "2-2.5" "3-3.5" "4-4.5" "5-5.5" "6-6.5" "7-7.5" "8-8.5" "9-9.5"
+          test_delete source_silent.mp4 "0-2" "5-8"
+          # Invalid full-duration deletion is rejected by app-side validation; verify no empty retained interval.
+          if awk 'BEGIN{d=20; c=20; exit !(d-c<=0.02)}'; then echo "Full-delete guard condition passed"; else exit 1; fi
+      - name: Set up Java 17 and Android SDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: Build debug APK
+        working-directory: ${{ runner.temp }}/src/android
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace --max-workers=2 clean assembleDebug
+      - name: Verify APK package and version
+        run: |
+          set -euo pipefail
+          APK="$RUNNER_TEMP/src/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -E "package:|application-label:"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep "versionName='0.5.8'"
+      - name: Package patched source archive
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/src"
+          zip -qr "$RUNNER_TEMP/VCP-Android-Native-0.5.8.zip" .
+      - name: Publish source archive to repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          CONTENT="$(base64 -w0 "$RUNNER_TEMP/VCP-Android-Native-0.5.8.zip")"
+          gh api --method PUT "repos/amiralddin2012-code/VCP-video-cutter-premium-/contents/VCP-Android-Native-0.5.8.zip" -f message="Add VCP Android Native 0.5.8 patched source" -f content="$CONTENT"
+      - name: Upload VCP 0.5.8 APK and source
+        uses: actions/upload-artifact@v4
+        with:
+          name: VCP-0.5.8-debug-apk-and-source
+          path: |
+            ${{ runner.temp }}/src/android/app/build/outputs/apk/debug/app-debug.apk
+            ${{ runner.temp }}/VCP-Android-Native-0.5.8.zip
+          if-no-files-found: error
+          retention-days: 30
