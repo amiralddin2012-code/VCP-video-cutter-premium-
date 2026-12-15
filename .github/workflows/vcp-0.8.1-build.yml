@@ -15,8 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout uploaded source archive
+      - name: Checkout main branch
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -34,7 +37,7 @@ jobs:
           mkdir -p extracted
           unzip -q "VCP-Android-Native-0.8.1-Video-Frame-Capture_2.zip" -d extracted
           echo "Archive contents:"
-          find extracted -maxdepth 3 -type f | sort | head -200
+          find extracted -maxdepth 4 -type f | sort | head -250
           mapfile -t wrappers < <(find extracted -type f -name gradlew -print)
           if [ "${#wrappers[@]}" -ne 1 ]; then
             echo "::error::Expected exactly one Gradle wrapper; found ${#wrappers[@]}"
@@ -51,7 +54,6 @@ jobs:
           ./gradlew --no-daemon --stacktrace assembleDebug
 
       - name: Locate APK outputs
-        id: apk
         shell: bash
         run: |
           set -euo pipefail
@@ -61,8 +63,8 @@ jobs:
             exit 1
           fi
           mkdir -p release-apk
-          cp "${apks[@]}" release-apk/
-          printf '%s\n' "${apks[@]}"
+          for apk in "${apks[@]}"; do cp "$apk" release-apk/; done
+          ls -lh release-apk/
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
