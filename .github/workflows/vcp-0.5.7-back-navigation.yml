@@ -64,7 +64,10 @@ jobs:
           }
           '''
           if marker not in s: raise SystemExit('onCreate marker missing')
-          s = s.replace(marker, hook + marker, 1)\n          s = s.replace('        atHome = true;\\n        ScrollView scroll=new ScrollView(this);', '        atHome = true;\\n        ScrollView scroll=new ScrollView(this);')\n          s = s.replace('        setContentView(scroll);\\n    }\\n\\n    private void showSettings()', '        homeScreen = scroll;\\n        setContentView(scroll);\\n    }\\n\\n    private void showSettings()', 1)
+          s = s.replace(marker, hook + marker, 1)
+          home_marker = '        setContentView(scroll);\n    }\n\n    private void showSettings()'
+          if home_marker not in s: raise SystemExit('home screen marker missing')
+          s = s.replace(home_marker, '        homeScreen = scroll;\n        setContentView(scroll);\n    }\n\n    private void showSettings()', 1)
           new = '''    @Override public void onBackPressed() {
               if (running) { toast("المعالجة مستمرة. انتظر اكتمالها قبل مغادرة شاشة النتائج."); return; }
               if (!screenHistory.isEmpty()) {
