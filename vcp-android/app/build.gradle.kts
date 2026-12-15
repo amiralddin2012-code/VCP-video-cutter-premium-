@@ -1,3 +1,4 @@
+// VCP 0.5.8 Android module — build triggered after fixing checkout ref.
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
