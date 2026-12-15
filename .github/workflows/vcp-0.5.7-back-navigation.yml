@@ -53,21 +53,25 @@ jobs:
               if count != 1: raise SystemExit('Could not locate method ' + method)
           marker = '    @Override public void onCreate(@Nullable Bundle savedInstanceState) {'
           hook = '''    @Override public void setContentView(View view) {
-              if (!atHome) {
+              if (atHome) { screenHistory.clear(); }
+              else {
                   ViewGroup content = (ViewGroup) findViewById(android.R.id.content);
                   if (content != null && content.getChildCount() > 0) {
                       View current = content.getChildAt(0);
-                      if (current != view) { screenHistory.push(current); homeHistory.push(Boolean.valueOf(atHome)); }
+                      if (current != view) screenHistory.push(current);
                   }
-              } else { screenHistory.clear(); homeHistory.clear(); }
+              }
               super.setContentView(view);
           }
           '''
           if marker not in s: raise SystemExit('onCreate marker missing')
           s = s.replace(marker, hook + marker, 1)
-          home_marker = '        setContentView(scroll);\n    }\n\n    private void showSettings()'
-          if home_marker not in s: raise SystemExit('home screen marker missing')
-          s = s.replace(home_marker, '        homeScreen = scroll;\n        setContentView(scroll);\n    }\n\n    private void showSettings()', 1)
+          home_start = s.index('    private void buildHome() {')
+          home_end = s.index('    private void showSettings()', home_start)
+          home_body = s[home_start:home_end]
+          if 'setContentView(scroll);' not in home_body: raise SystemExit('home setContentView missing')
+          home_body = home_body.replace('setContentView(scroll);', 'homeScreen = scroll;\n        setContentView(scroll);', 1)
+          s = s[:home_start] + home_body + s[home_end:]
           new = '''    @Override public void onBackPressed() {
               if (running) { toast("المعالجة مستمرة. انتظر اكتمالها قبل مغادرة شاشة النتائج."); return; }
               if (!screenHistory.isEmpty()) {
