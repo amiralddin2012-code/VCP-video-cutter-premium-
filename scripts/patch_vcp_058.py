@@ -140,7 +140,7 @@ for source in root.rglob("*"):
 
 # Ensure Android package metadata advances as well as the displayed version.
 g = gradle.read_text(encoding="utf-8")
-g, code_count = re.subn(r'(versionCode\\s+)(\\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 1), g, count=1)
+g, code_count = re.subn(r'(versionCode\s+)(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 1), g, count=1)
 if code_count != 1:
     raise SystemExit("Could not increment versionCode")
 gradle.write_text(g, encoding="utf-8")
