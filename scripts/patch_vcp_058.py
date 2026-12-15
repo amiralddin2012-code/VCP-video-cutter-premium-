@@ -113,6 +113,7 @@ if enabled_alias is None: raise SystemExit("No enabled launcher alias found")
 icon = enabled_alias.get(android+"icon")
 if not icon: raise SystemExit("Default launcher alias has no icon")
 app.set(android+"icon", icon)
+ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
 tree.write(manifest, encoding="utf-8", xml_declaration=True)
 
 gradle = root / "android/app/build.gradle"
