@@ -45,7 +45,7 @@ jobs:
           s = java.read_text(encoding='utf-8')
           if 'screenHistory' in s: raise SystemExit('Navigation patch already applied')
           s = s.replace('import java.util.ArrayList;', 'import java.util.ArrayList;\nimport java.util.ArrayDeque;\nimport java.util.Deque;')
-          s = s.replace('    private long lastBackPressedAt = 0L;', '    private long lastBackPressedAt = 0L;\n    private final Deque<View> screenHistory = new ArrayDeque<>();\n    private final Deque<Boolean> homeHistory = new ArrayDeque<>();')
+          s = s.replace('    private long lastBackPressedAt = 0L;', '    private long lastBackPressedAt = 0L;\n    private final Deque<View> screenHistory = new ArrayDeque<>();\n    private View homeScreen;')
           s = s.replace('    private void buildHome() {', '    private void buildHome() {\n        atHome = true;')
           for method in ['showSettings', 'showAbout', 'showEditor', 'showLibrary', 'showInternalPlayer', 'showProgressScreen']:
               pattern = r'(    private void ' + method + r'\([^\n]*\) \{)'
@@ -64,12 +64,12 @@ jobs:
           }
           '''
           if marker not in s: raise SystemExit('onCreate marker missing')
-          s = s.replace(marker, hook + marker, 1)
+          s = s.replace(marker, hook + marker, 1)\n          s = s.replace('        atHome = true;\\n        ScrollView scroll=new ScrollView(this);', '        atHome = true;\\n        ScrollView scroll=new ScrollView(this);')\n          s = s.replace('        setContentView(scroll);\\n    }\\n\\n    private void showSettings()', '        homeScreen = scroll;\\n        setContentView(scroll);\\n    }\\n\\n    private void showSettings()', 1)
           new = '''    @Override public void onBackPressed() {
               if (running) { toast("المعالجة مستمرة. انتظر اكتمالها قبل مغادرة شاشة النتائج."); return; }
               if (!screenHistory.isEmpty()) {
                   View previous = screenHistory.pop();
-                  atHome = !homeHistory.isEmpty() && homeHistory.pop().booleanValue();
+                  atHome = (previous == homeScreen);
                   super.setContentView(previous);
                   return;
               }
