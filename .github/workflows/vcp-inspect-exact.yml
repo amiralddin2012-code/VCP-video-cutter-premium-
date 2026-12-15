@@ -33,3 +33,6 @@ jobs:
           echo "=== MANIFEST ==="; cat "$RUNNER_TEMP/src/android/app/src/main/AndroidManifest.xml"
           echo "=== LAUNCHER ICON XML ==="; find "$RUNNER_TEMP/src/android/app/src/main/res" -type f \( -name 'ic_vcp_*' -o -name 'ic_launcher*' \) -print
           echo "=== GRADLE VERSION ==="; grep -nE 'versionCode|versionName|applicationId|abiFilters' "$RUNNER_TEMP/src/android/app/build.gradle"
+          echo "=== SOURCE TAIL ==="; nl -ba "$FILE" | sed -n '1160,1255p'
+          echo "=== ICON SETTINGS ==="; nl -ba "$FILE" | sed -n '330,420p'
+          echo "=== RESOURCE XML ==="; for x in "$RUNNER_TEMP"/src/android/app/src/main/res/drawable/ic_vcp_*.xml "$RUNNER_TEMP"/src/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml; do echo "--- $x"; cat "$x"; done
