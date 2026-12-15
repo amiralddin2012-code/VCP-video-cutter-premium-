@@ -171,8 +171,8 @@ for source in root.rglob("*"):
         continue
     original = data
     data = data.replace("0.5.6", "0.5.9").replace("0.5.8", "0.5.9")
-    data = re.sub(r'(Build Number\s*[:：]\s*)13\\b', r'\g<1>15', data, flags=re.IGNORECASE)
-    data = re.sub(r'(buildNumber\s*[=:]\s*)13\\b', r'\g<1>15', data, flags=re.IGNORECASE)
+    data = re.sub(r'(Build Number\s*[:：]\s*)13\b', r'\g<1>15', data, flags=re.IGNORECASE)
+    data = re.sub(r'(buildNumber\s*[=:]\s*)13\b', r'\g<1>15', data, flags=re.IGNORECASE)
     if data != original:
         source.write_text(data, encoding="utf-8")
 
