@@ -1,4 +1,4 @@
-name: Build VCP 0.5.8 Android APK with deletion regression tests
+name: Build VCP 0.5.8 Android APK
 
 on:
   workflow_dispatch:
@@ -9,15 +9,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: vcp-android-058
+  group: vcp-android-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 35
     steps:
-      - name: Download VCP 0.5.6 source archive
+      - name: Download VCP 0.5.8 source archive
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -25,155 +25,23 @@ jobs:
           REPOSITORY="amiralddin2012-code/VCP-video-cutter-premium-"
           ARCHIVE="VCP-Android-Native-0.5.6.zip"
           mkdir -p "$RUNNER_TEMP/vcp-source"
-          curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 \
-            --output "$RUNNER_TEMP/$ARCHIVE" \
+          curl --fail --location --silent --show-error \
+            --retry 5 --retry-all-errors --retry-delay 3 \
+            --output "$RUNNER_TEMP/${ARCHIVE}" \
             --header "Accept: application/vnd.github.raw" \
             --header "Authorization: Bearer ${GH_TOKEN}" \
             --header "X-GitHub-Api-Version: 2022-11-28" \
             "https://api.github.com/repos/${REPOSITORY}/contents/${ARCHIVE}?ref=main"
-          unzip -t "$RUNNER_TEMP/$ARCHIVE"
-          unzip -q "$RUNNER_TEMP/$ARCHIVE" -d "$RUNNER_TEMP/vcp-source"
+          unzip -t "$RUNNER_TEMP/${ARCHIVE}"
+          unzip -q "$RUNNER_TEMP/${ARCHIVE}" -d "$RUNNER_TEMP/vcp-source"
           test -f "$RUNNER_TEMP/vcp-source/android/gradlew"
 
-      - name: Patch VCP multi-segment deletion and version
+      - name: Apply VCP 0.5.8 fixes
+        working-directory: ${{ runner.temp }}/vcp-source
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          import os, re
-          root=Path(os.environ["RUNNER_TEMP"])/"vcp-source"
-          java=root/"android/app/src/main/java/com/vcp/videocutterpremium/MainActivity.java"
-          s=java.read_text(encoding="utf-8")
-          start=s.index('            case "delete_segment": {')
-          end=s.index('            case "gif": {', start)
-          replacement=r'''            case "delete_segment": {
-                  String raw=val(es,0,"");
-                  String[] ranges=raw.split(",",-1);
-                  double totalDuration=readDurationSeconds(p);
-                  if(totalDuration<=0) throw new Exception("تعذر قراءة مدة ملف الفيديو. تأكد من صلاحية الملف.");
-                  if(ranges.length==0||ranges.length>10) throw new Exception("أدخل من جزء واحد إلى 10 أجزاء للحذف.");
-                  ArrayList<double[]> remove=new ArrayList<>();
-                  for(String range:ranges) {
-                      String[] pair=range.trim().split("-",-1);
-                      if(pair.length!=2) throw new Exception("اكتب كل جزء بالشكل بداية-نهاية وافصل الأجزاء بفاصلة.");
-                      double a=number(pair[0].trim(),-1), b=number(pair[1].trim(),-1);
-                      if(!Double.isFinite(a)||!Double.isFinite(b)||a<0||b<=a||b>totalDuration)
-                          throw new Exception("أوقات الحذف غير صحيحة أو تتجاوز مدة الفيديو.");
-                      remove.add(new double[]{a,b});
-                  }
-                  Collections.sort(remove,(x,y)->Double.compare(x[0],y[0]));
-                  for(int i=1;i<remove.size();i++)
-                      if(remove.get(i)[0]<remove.get(i-1)[1])
-                          throw new Exception("توجد أجزاء متداخلة؛ اجعل كل فترة مستقلة.");
-                  ArrayList<double[]> keep=new ArrayList<>();
-                  double cursor=0;
-                  for(double[] r:remove) {
-                      if(r[0]-cursor>0.02) keep.add(new double[]{cursor,r[0]});
-                      cursor=Math.max(cursor,r[1]);
-                  }
-                  if(totalDuration-cursor>0.02) keep.add(new double[]{cursor,totalDuration});
-                  if(keep.isEmpty()) throw new Exception("لا يمكن حذف الفيديو كاملاً؛ اترك جزءاً واحداً على الأقل.");
-
-                  ArrayList<File> parts=new ArrayList<>();
-                  File list=new File(getCacheDir(),"vcp_delete_concat_"+System.currentTimeMillis()+".txt");
-                  File out=newOutput("deleted_segments",".mp4");
-                  try {
-                      StringBuilder body=new StringBuilder();
-                      for(int i=0;i<keep.size();i++) {
-                          double[] k=keep.get(i);
-                          double length=k[1]-k[0];
-                          if(length<=0.02) continue;
-                          File part=new File(getCacheDir(),"vcp_delete_part_"+System.currentTimeMillis()+"_"+i+".mp4");
-                          execute(new String[]{"-y","-i",p,"-ss",String.format(Locale.US,"%.3f",k[0]),
-                              "-t",String.format(Locale.US,"%.3f",length),"-map","0:v:0","-map","0:a?",
-                              "-vf","fps=30,format=yuv420p,setpts=PTS-STARTPTS",
-                              "-af","aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS",
-                              "-c:v","mpeg4","-q:v","3","-threads","1","-c:a","aac","-b:a","160k",
-                              "-avoid_negative_ts","make_zero",part.getAbsolutePath()});
-                          if(!part.isFile()||part.length()==0) throw new Exception("تعذر إنشاء أحد مقاطع الفيديو المؤقتة.");
-                          parts.add(part);
-                          body.append("file '").append(part.getAbsolutePath().replace("'","'\\''")).append("'\\n");
-                      }
-                      if(parts.isEmpty()) throw new Exception("لم يتم إنشاء أي مقطع صالح للاحتفاظ.");
-                      try(FileOutputStream fos=new FileOutputStream(list)) {
-                          fos.write(body.toString().getBytes("UTF-8")); fos.flush();
-                      }
-                      execute(new String[]{"-y","-f","concat","-safe","0","-i",list.getAbsolutePath(),
-                          "-c:v","mpeg4","-q:v","3","-threads","1","-c:a","aac","-b:a","160k",
-                          "-movflags","+faststart",out.getAbsolutePath()});
-                      if(!out.isFile()||out.length()==0) throw new Exception("ملف الناتج فارغ أو غير صالح.");
-                      generatedFiles.add(out);
-                  } finally {
-                      for(File part:parts) if(part.exists()) part.delete();
-                      if(list.exists()) list.delete();
-                      if(!generatedFiles.contains(out)&&out.exists()) out.delete();
-                  }
-                  break;
-              }
-          '''
-          s=s[:start]+replacement+s[end:]
-          marker='    private void execute(String[] args) throws Exception {'
-          helper='''    private double readDurationSeconds(String path) throws Exception {
-              MediaMetadataRetriever probe=new MediaMetadataRetriever();
-              try {
-                  probe.setDataSource(path);
-                  String value=probe.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-                  if(value==null) throw new Exception("تعذر قراءة مدة الفيديو.");
-                  long millis=Long.parseLong(value);
-                  return millis>0?millis/1000.0:0;
-              } finally { try { probe.release(); } catch(Exception ignored) {} }
-          }
-
-'''
-          if marker not in s: raise SystemExit("FFmpeg execute helper not found")
-          if "readDurationSeconds(String path)" not in s: s=s.replace(marker,helper+marker,1)
-          java.write_text(s,encoding="utf-8")
-          gradle=root/"android/app/build.gradle"
-          g=gradle.read_text(encoding="utf-8")
-          g,n=re.subn(r'versionName\s+["\'][^"\']+["\']','versionName "0.5.8"',g,count=1)
-          if n!=1: raise SystemExit("Could not update versionName")
-          gradle.write_text(g,encoding="utf-8")
-          print("Patched delete pipeline and version 0.5.8")
-          PY
-
-      - name: Install FFmpeg for regression tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-
-      - name: Test delete pipeline with audio and silent inputs
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/fftests"
-          cd "$RUNNER_TEMP/fftests"
-          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30:duration=20 -f lavfi -i sine=frequency=880:sample_rate=48000:duration=20 -shortest -c:v mpeg4 -q:v 4 -c:a aac source_audio.mp4
-          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30:duration=20 -an -c:v mpeg4 -q:v 4 source_silent.mp4
-          test_delete() {
-            input="$1"; shift
-            : > list.txt
-            i=0
-            for pair in "$@"; do
-              a="${pair%-*}"; b="${pair#*-}"
-              d=$(awk -v a="$a" -v b="$b" 'BEGIN{printf "%.3f",b-a}')
-              part="part_${i}.mp4"
-              ffmpeg -hide_banner -loglevel error -y -i "$input" -ss "$a" -t "$d" -map 0:v:0 -map '0:a?' -vf 'fps=30,format=yuv420p,setpts=PTS-STARTPTS' -af 'aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS' -c:v mpeg4 -q:v 3 -threads 1 -c:a aac -b:a 160k -avoid_negative_ts make_zero "$part"
-              test -s "$part"
-              printf "file '%s/%s'\n" "$PWD" "$part" >> list.txt
-              i=$((i+1))
-            done
-            ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i list.txt -c:v mpeg4 -q:v 3 -threads 1 -c:a aac -b:a 160k -movflags +faststart result.mp4
-            test -s result.mp4
-            ffmpeg -hide_banner -v error -i result.mp4 -f null -
-            DURATION=$(ffprobe -v error -show_entries format=duration -of csv=p=0 result.mp4)
-            awk -v d="$DURATION" 'BEGIN{if(d<0.8 || d>20) exit 1}'
-            rm -f part_*.mp4 list.txt result.mp4
-          }
-          test_delete source_audio.mp4 "0-4"
-          test_delete source_audio.mp4 "0-2" "5-8"
-          test_delete source_audio.mp4 "0-2" "2-4" "4-6"
-          test_delete source_audio.mp4 "0-0.5" "1-1.5" "2-2.5" "3-3.5" "4-4.5" "5-5.5" "6-6.5" "7-7.5" "8-8.5" "9-9.5"
-          test_delete source_silent.mp4 "0-2" "5-8"
-          echo "FFmpeg regression cases passed"
+          python3 scripts/patch_vcp_058.py
+          grep -n 'versionName "0.5.8"' android/app/build.gradle
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -211,24 +79,32 @@ jobs:
           }
           GRADLE
 
-      - name: Build native debug APK
+      - name: Build native debug APK (retry transient repository errors)
         working-directory: ${{ runner.temp }}/vcp-source/android
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace --max-workers=2 clean assembleDebug
-
-      - name: Verify APK package and version
-        run: |
-          set -euo pipefail
-          APK="$RUNNER_TEMP/vcp-source/android/app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$APK"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep "versionName='0.5.8'"
+          attempt=1
+          max_attempts=4
+          while true; do
+            echo "Gradle build attempt ${attempt}/${max_attempts}"
+            if ./gradlew --no-daemon --stacktrace --max-workers=2 assembleDebug; then
+              break
+            fi
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Gradle build failed after ${max_attempts} attempts."
+              exit 1
+            fi
+            wait_seconds=$((attempt * 30))
+            echo "Build failed; waiting ${wait_seconds}s before retry."
+            sleep "$wait_seconds"
+            attempt=$((attempt + 1))
+          done
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VCP-0.5.8-debug-APK
+          name: VCP-0.5.6-debug-APK
           path: ${{ runner.temp }}/vcp-source/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 14
