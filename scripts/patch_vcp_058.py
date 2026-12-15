@@ -117,7 +117,7 @@ tree.write(manifest, encoding="utf-8", xml_declaration=True)
 
 gradle = root / "android/app/build.gradle"
 g = gradle.read_text(encoding="utf-8")
-g, count = re.subn(r'versionName\\s+["\\'][^"\\']+["\\']', 'versionName "0.5.8"', g, count=1)
+g, count = re.subn(r'versionName\s+["'][^"']+["']', 'versionName "0.5.8"', g, count=1)
 if count != 1: raise SystemExit("Could not update versionName")
 gradle.write_text(g, encoding="utf-8")
 print("VCP 0.5.8 source patch applied")
