@@ -1,4 +1,4 @@
-name: VCP inspect exact processing
+name: VCP inspect processing implementation
 on:
   push:
     branches: [main]
@@ -10,15 +10,26 @@ jobs:
   inspect:
     runs-on: ubuntu-latest
     steps:
-      - env:
+      - name: Inspect exact processing and icon code
+        env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           REPOSITORY="amiralddin2012-code/VCP-video-cutter-premium-"
-          curl -fsSL -H "Accept: application/vnd.github.raw" -H "Authorization: Bearer ${GH_TOKEN}" "https://api.github.com/repos/${REPOSITORY}/contents/VCP-Android-Native-0.5.6.zip?ref=main" -o "$RUNNER_TEMP/src.zip"
+          curl -fsSL --retry 4 -H "Accept: application/vnd.github.raw" -H "Authorization: Bearer ${GH_TOKEN}" "https://api.github.com/repos/${REPOSITORY}/contents/VCP-Android-Native-0.5.6.zip?ref=main" -o "$RUNNER_TEMP/src.zip"
           mkdir "$RUNNER_TEMP/src"; unzip -q "$RUNNER_TEMP/src.zip" -d "$RUNNER_TEMP/src"
           FILE="$RUNNER_TEMP/src/android/app/src/main/java/com/vcp/videocutterpremium/MainActivity.java"
-          echo "=== 140-340 ==="; nl -ba "$FILE" | sed -n '140,340p'
-          echo "=== 620-650 ==="; nl -ba "$FILE" | sed -n '620,650p'
-          echo "=== 900-1000 ==="; nl -ba "$FILE" | sed -n '900,1000p'
-          echo "=== GRADLE ==="; cat "$RUNNER_TEMP/src/android/app/build.gradle"
+          echo "=== FILE LENGTH ==="; wc -l "$FILE"
+          echo "=== TARGET SYMBOLS ==="
+          grep -nE 'startProcessing|FFmpeg\.execute|delete_segment|filter_complex|concat|trim=|select=|activateAppIcon|icon_style|onBackPressed|running=' "$FILE" || true
+          for pattern in 'private void startProcessing' 'private void process' 'delete_segment' 'private void activateAppIcon' 'private void buildSettings'; do
+            line=$(grep -nF "$pattern" "$FILE" | head -1 | cut -d: -f1 || true)
+            if [ -n "$line" ]; then
+              start=$((line>35 ? line-35 : 1)); end=$((line+180))
+              echo "=== CONTEXT $pattern ($start-$end) ==="
+              nl -ba "$FILE" | sed -n "${start},${end}p"
+            fi
+          done
+          echo "=== MANIFEST ==="; cat "$RUNNER_TEMP/src/android/app/src/main/AndroidManifest.xml"
+          echo "=== LAUNCHER ICON XML ==="; find "$RUNNER_TEMP/src/android/app/src/main/res" -type f \( -name 'ic_vcp_*' -o -name 'ic_launcher*' \) -print
+          echo "=== GRADLE VERSION ==="; grep -nE 'versionCode|versionName|applicationId|abiFilters' "$RUNNER_TEMP/src/android/app/build.gradle"
