@@ -1,0 +1,123 @@
+name: Build VCP 0.5.9 Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/patch_vcp_059.py'
+      - '.github/workflows/vcp-android-0.5.9.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vcp-android-059-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Download native Android source archive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPOSITORY="amiralddin2012-code/VCP-video-cutter-premium-"
+          ARCHIVE="VCP-Android-Native-0.5.6.zip"
+          mkdir -p "$RUNNER_TEMP/vcp-source"
+          curl --fail --location --silent --show-error \
+            --retry 5 --retry-all-errors --retry-delay 3 \
+            --output "$RUNNER_TEMP/$ARCHIVE" \
+            --header "Accept: application/vnd.github.raw" \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${REPOSITORY}/contents/${ARCHIVE}?ref=main"
+          unzip -t "$RUNNER_TEMP/$ARCHIVE"
+          unzip -q "$RUNNER_TEMP/$ARCHIVE" -d "$RUNNER_TEMP/vcp-source"
+          test -f "$RUNNER_TEMP/vcp-source/android/gradlew"
+          test -f "$RUNNER_TEMP/vcp-source/android/app/src/main/java/com/vcp/videocutterpremium/MainActivity.java"
+
+      - name: Download VCP 0.5.9 patch script
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "Accept: application/vnd.github.raw" \
+            "https://api.github.com/repos/amiralddin2012-code/VCP-video-cutter-premium-/contents/scripts/patch_vcp_059.py?ref=main" \
+            --output "$RUNNER_TEMP/patch_vcp_059.py"
+
+      - name: Apply 0.5.9 multi-range deletion and branding fixes
+        working-directory: ${{ runner.temp }}/vcp-source
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/patch_vcp_059.py"
+          grep -q 'versionName "0.5.9"' android/app/build.gradle
+          grep -q 'versionCode 59' android/app/build.gradle
+          grep -q 'hasAudioTrack' android/app/src/main/java/com/vcp/videocutterpremium/MainActivity.java
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Configure Gradle dependency cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Put Maven Central mirror first
+        run: |
+          set -euo pipefail
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cat > "$GRADLE_USER_HOME/init.d/vcp-maven-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+              def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+              settings.pluginManagement.repositories.maven {
+                  name = "VcpGoogleMavenCentralMirror"
+                  url = uri(mirrorUrl)
+              }
+              settings.dependencyResolutionManagement.repositories.maven {
+                  name = "VcpGoogleMavenCentralMirror"
+                  url = uri(mirrorUrl)
+              }
+          }
+          GRADLE
+
+      - name: Build native debug APK
+        working-directory: ${{ runner.temp }}/vcp-source/android
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace --max-workers=2 clean assembleDebug
+
+      - name: Verify APK metadata and output
+        working-directory: ${{ runner.temp }}/vcp-source/android
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | tee "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "versionName='0.5.9'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "versionCode='59'" "$RUNNER_TEMP/apk-badging.txt"
+          sha256sum "$APK"
+
+      - name: Upload VCP 0.5.9 Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VCP-0.5.9-debug-APK
+          path: ${{ runner.temp }}/vcp-source/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
