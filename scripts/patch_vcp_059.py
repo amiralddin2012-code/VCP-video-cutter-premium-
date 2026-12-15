@@ -78,7 +78,7 @@ replacement = r"""            case "delete_segment": {
                           execute(cmd.toArray(new String[0]));
                           if(!part.isFile()||part.length()==0) throw new Exception("تعذر إنشاء مقطع فيديو مؤقت.");
                           parts.add(part);
-                          body.append("file '").append(part.getAbsolutePath().replace("'","'\\''")).append("'\\n");
+                          body.append("file '").append(part.getAbsolutePath().replace("'","'\\''")).append("'\n");
                       }
                       if(parts.isEmpty()) throw new Exception("لم يتم إنشاء أي مقطع صالح للاحتفاظ.");
                       try(FileOutputStream fos=new FileOutputStream(list)) {
@@ -136,7 +136,7 @@ if marker not in s: raise SystemExit("FFmpeg execute helper not found")
 if "readDurationSeconds(String path)" not in s:
     s = s.replace(marker, helper + marker, 1)
 if "import android.media.MediaMetadataRetriever;" not in s:
-    s = s.replace("import android.", "import android.media.MediaMetadataRetriever;\\nimport android.", 1)
+    s = s.replace("import android.", "import android.media.MediaMetadataRetriever;\nimport android.", 1)
 java.write_text(s, encoding="utf-8")
 
 manifest = root / "android/app/src/main/AndroidManifest.xml"
@@ -156,9 +156,9 @@ tree.write(manifest, encoding="utf-8", xml_declaration=True)
 
 gradle = root / "android/app/build.gradle"
 g = gradle.read_text(encoding="utf-8")
-g, count = re.subn(r"""versionName\\s+["'][^"']+["']""", 'versionName "0.5.9"', g, count=1)
+g, count = re.subn(r"""versionName\s+["'][^"']+["']""", 'versionName "0.5.9"', g, count=1)
 if count != 1: raise SystemExit("Could not update versionName")
-g, code_count = re.subn(r'(versionCode\\s+)(\\d+)', r'\\g<1>59', g, count=1)
+g, code_count = re.subn(r'(versionCode\s+)(\d+)', r'\g<1>59', g, count=1)
 if code_count != 1: raise SystemExit("Could not set versionCode 59")
 gradle.write_text(g, encoding="utf-8")
 
@@ -171,8 +171,8 @@ for source in root.rglob("*"):
         continue
     original = data
     data = data.replace("0.5.6", "0.5.9").replace("0.5.8", "0.5.9")
-    data = re.sub(r'(Build Number\\s*[:：]\\s*)13\\b', r'\\g<1>15', data, flags=re.IGNORECASE)
-    data = re.sub(r'(buildNumber\\s*[=:]\\s*)13\\b', r'\\g<1>15', data, flags=re.IGNORECASE)
+    data = re.sub(r'(Build Number\s*[:：]\s*)13\\b', r'\g<1>15', data, flags=re.IGNORECASE)
+    data = re.sub(r'(buildNumber\s*[=:]\s*)13\\b', r'\g<1>15', data, flags=re.IGNORECASE)
     if data != original:
         source.write_text(data, encoding="utf-8")
 
