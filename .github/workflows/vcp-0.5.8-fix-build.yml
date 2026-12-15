@@ -115,7 +115,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VCP-0.5.6-debug-APK
+          name: VCP-0.5.8-debug-APK
           path: ${{ runner.temp }}/vcp-source/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
