@@ -15,11 +15,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout main branch
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
+      - name: Download original VCP 0.8.1 source archive (without git checkout)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source
+          curl --fail --location --retry 3 --output source/VCP-Android-Native-0.8.1-Video-Frame-Capture_2.zip \
+            "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/VCP-Android-Native-0.8.1-Video-Frame-Capture_2.zip"
+          unzip -tq source/VCP-Android-Native-0.8.1-Video-Frame-Capture_2.zip
+          ls -lh source/
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -35,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p extracted
-          unzip -q "VCP-Android-Native-0.8.1-Video-Frame-Capture_2.zip" -d extracted
+          unzip -q source/VCP-Android-Native-0.8.1-Video-Frame-Capture_2.zip -d extracted
           echo "Archive contents:"
           find extracted -maxdepth 4 -type f | sort | head -250
           mapfile -t wrappers < <(find extracted -type f -name gradlew -print)
