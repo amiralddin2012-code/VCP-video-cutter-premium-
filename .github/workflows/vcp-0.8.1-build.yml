@@ -16,8 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout patch and build workflow
-        uses: actions/checkout@v4
+      - name: Download patch script without repository checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p scripts
+          curl --fail --location --retry 3 --output scripts/patch_vcp_082.py \\
+            "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/patch_vcp_082.py"
 
       - name: Download and verify the user's original VCP 0.8.1 source
         shell: bash
