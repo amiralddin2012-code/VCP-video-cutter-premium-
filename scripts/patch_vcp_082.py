@@ -182,7 +182,7 @@ GRADLE.write_text(gradle, encoding="utf-8")
 
 # Fail fast if the known crash paths or icon switching remain.
 check = JAVA_NEW.read_text(encoding="utf-8")
-assert "editorInputs.get(1)" not in check[check.index('else if(selectedOperation.equals("delete_segment"))'):check.index('else if(selectedOperation.equals("split"))')]
+assert 'String[] pair=firstRange.split("-")' in check
 assert 'case "delete_segment": labels=new String[]{"أجزاء الحذف' in check
 assert "private void activateAppIcon" not in check
 assert "openStoreRating" not in check
