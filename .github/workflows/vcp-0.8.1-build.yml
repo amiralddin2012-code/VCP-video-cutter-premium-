@@ -59,6 +59,8 @@ jobs:
             sed -n '1,260p' "$f"
           done < <(find "$PROJECT_DIR" -maxdepth 5 -type f \( -name build.gradle -o -name build.gradle.kts -o -name libs.versions.toml -o -name gradle.properties \))
           tar -czf audit/vcp-0.8.1-source-audit.tar.gz -C "$PROJECT_DIR" .
+          echo "=== FULL MAIN ACTIVITY SOURCE ==="
+          while IFS= read -r f; do echo "--- $f"; cat "$f"; done < <(find "$PROJECT_DIR" -type f -name MainActivity.java)
 
       - name: Upload source audit report
         uses: actions/upload-artifact@v4
