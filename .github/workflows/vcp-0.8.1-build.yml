@@ -57,6 +57,33 @@ jobs:
           fi
           echo "PROJECT_DIR=$(dirname "${wrappers[0]}")" >> "$GITHUB_ENV"
 
+      - name: Audit original VCP source before modifications
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit
+          find "$PROJECT_DIR" -type f \\( -name "*.kt" -o -name "*.java" -o -name "*.xml" -o -name "*.gradle" -o -name "*.toml" -o -name "*.properties" \\) | sort > audit/source-files.txt
+          grep -RniE "activity-alias|icon|launcher|theme|DataStore|deleteRanges|delete.*range|FFmpeg|ffmpeg|MediaCodec|MediaStore|encoding|charset|donat|coffee|rate|support" "$PROJECT_DIR" --include="*.kt" --include="*.java" --include="*.xml" --include="*.gradle" --include="*.toml" --include="*.properties" > audit/relevant-symbols.txt || true
+          echo "=== SOURCE FILES ==="
+          cat audit/source-files.txt
+          echo "=== RELEVANT SYMBOLS ==="
+          cat audit/relevant-symbols.txt
+          echo "=== MANIFEST ==="
+          find "$PROJECT_DIR" -name AndroidManifest.xml -print -exec sed -n '1,260p' {} ;
+          echo "=== BUILD CONFIGS ==="
+          find "$PROJECT_DIR" -maxdepth 4 \\( -name build.gradle -o -name build.gradle.kts -o -name libs.versions.toml -o -name gradle.properties \\) -print -exec sed -n '1,240p' {} ;
+          tar -czf audit/vcp-0.8.1-source-audit.tar.gz -C "$PROJECT_DIR" .
+      - name: Upload source audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: VCP-0.8.1-source-audit
+          path: |
+            audit/source-files.txt
+            audit/relevant-symbols.txt
+            audit/vcp-0.8.1-source-audit.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Build Debug APK
         shell: bash
         run: |
