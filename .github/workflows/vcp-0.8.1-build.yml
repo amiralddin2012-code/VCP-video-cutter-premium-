@@ -69,9 +69,9 @@ jobs:
           echo "=== RELEVANT SYMBOLS ==="
           cat audit/relevant-symbols.txt
           echo "=== MANIFEST ==="
-          find "$PROJECT_DIR" -name AndroidManifest.xml -print -exec sed -n '1,260p' {} ;
+          find "$PROJECT_DIR" -name AndroidManifest.xml -print -exec sed -n '1,260p' {} \\;
           echo "=== BUILD CONFIGS ==="
-          find "$PROJECT_DIR" -maxdepth 4 \( -name build.gradle -o -name build.gradle.kts -o -name libs.versions.toml -o -name gradle.properties \) -print -exec sed -n '1,240p' {} ;
+          find "$PROJECT_DIR" -maxdepth 4 \( -name build.gradle -o -name build.gradle.kts -o -name libs.versions.toml -o -name gradle.properties \) -print -exec sed -n '1,240p' {} \\;
           tar -czf audit/vcp-0.8.1-source-audit.tar.gz -C "$PROJECT_DIR" .
       - name: Upload source audit report
         uses: actions/upload-artifact@v4
