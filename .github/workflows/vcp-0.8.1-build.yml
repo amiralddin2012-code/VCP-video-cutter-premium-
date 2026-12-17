@@ -62,7 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p audit
-          find "$PROJECT_DIR" -type f \\( -name "*.kt" -o -name "*.java" -o -name "*.xml" -o -name "*.gradle" -o -name "*.toml" -o -name "*.properties" \\) | sort > audit/source-files.txt
+          find "$PROJECT_DIR" -type f \( -name "*.kt" -o -name "*.java" -o -name "*.xml" -o -name "*.gradle" -o -name "*.toml" -o -name "*.properties" \) | sort > audit/source-files.txt
           grep -RniE "activity-alias|icon|launcher|theme|DataStore|deleteRanges|delete.*range|FFmpeg|ffmpeg|MediaCodec|MediaStore|encoding|charset|donat|coffee|rate|support" "$PROJECT_DIR" --include="*.kt" --include="*.java" --include="*.xml" --include="*.gradle" --include="*.toml" --include="*.properties" > audit/relevant-symbols.txt || true
           echo "=== SOURCE FILES ==="
           cat audit/source-files.txt
@@ -71,7 +71,7 @@ jobs:
           echo "=== MANIFEST ==="
           find "$PROJECT_DIR" -name AndroidManifest.xml -print -exec sed -n '1,260p' {} ;
           echo "=== BUILD CONFIGS ==="
-          find "$PROJECT_DIR" -maxdepth 4 \\( -name build.gradle -o -name build.gradle.kts -o -name libs.versions.toml -o -name gradle.properties \\) -print -exec sed -n '1,240p' {} ;
+          find "$PROJECT_DIR" -maxdepth 4 \( -name build.gradle -o -name build.gradle.kts -o -name libs.versions.toml -o -name gradle.properties \) -print -exec sed -n '1,240p' {} ;
           tar -czf audit/vcp-0.8.1-source-audit.tar.gz -C "$PROJECT_DIR" .
       - name: Upload source audit report
         uses: actions/upload-artifact@v4
